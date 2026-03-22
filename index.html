@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ôn tập</title>
+
+<style>
+body{font-family:Arial;background:#f5f5f5;padding:20px}
+main{max-width:900px;margin:auto;background:#fff;padding:20px;border-radius:10px}
+
+.q-card{display:flex;gap:20px;margin-bottom:20px}
+.q-text{flex:1}
+.q-image{width:250px}
+.q-image img{width:100%}
+
+.option{display:block;margin:6px 0;padding:8px;border:1px solid #ccc;border-radius:6px;cursor:pointer}
+
+.msg{position:fixed;top:20px;left:50%;transform:translateX(-50%);padding:10px 20px;color:#fff;border-radius:8px}
+.success{background:green}
+.error{background:red}
+
+.heart{position:fixed;font-size:24px;animation:fall 5s linear forwards}
+@keyframes fall{0%{transform:translateY(-10vh)}100%{transform:translateY(100vh)}}
+</style>
+</head>
+
+<body>
+<main>
+<input type="file" id="fileInput">
+<div id="quiz"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/pizzip@3.1.6/dist/pizzip.min.js"></script>
+
+<script>
+
+// ===== hiệu ứng =====
+function showMsg(t, ok){
+  const m=document.createElement('div')
+  m.className='msg '+(ok?'success':'error')
+  m.innerText=t
+  document.body.appendChild(m)
+  setTimeout(()=>m.remove(),1500)
+}
+
+function rainHeart(){
+  for(let i=0;i<30;i++){
+    const h=document.createElement('div')
+    h.className='heart'
+    h.innerText='💗'
+    h.style.left=Math.random()*100+'%'
+    document.body.appendChild(h)
+    setTimeout(()=>h.remove(),5000)
+  }
+}
+
+// ===== đọc màu =====
+function getColorSegments(xml){
+  const segments=[]
+  let pos=0
+
+  const runs = xml.match(/<w:r[\s\S]*?<\/w:r>/g) || []
+
+  runs.forEach(r=>{
+    const textMatch = r.match(/<w:t[^>]*>(.*?)<\/w:t>/)
+    const text = textMatch ? textMatch[1] : ""
+
+    const colorMatch = r.match(/w:color[^>]*w:val="([^"]+)"/)
+    const color = colorMatch ? colorMatch[1] : null
+
+    if(text){
+      segments.push({
+        text,
+        start:pos,
+        end:pos+text.length,
+        color
+      })
+      pos+=text.length
+    }
+  })
+
+  return segments
+}
+
+// ===== detect đáp án =====
+function detectAnswer(options, segments, fullText){
+
+  const letters=["A","B","C","D"]
+  const colors={}
+
+  letters.forEach(l=>{
+    const idx=fullText.indexOf(l+".")
+    if(idx!==-1){
+      const segs=segments.filter(s=>s.start>=idx && s.start<=idx+200)
+      if(segs.length){
+        colors[l]=segs[0].color
+      }
+    }
+  })
+
+  const freq={}
+  Object.values(colors).forEach(c=>{
+    if(c) freq[c]=(freq[c]||0)+1
+  })
+
+  for(let l of letters){
+    if(colors[l] && freq[colors[l]]===1){
+      return l
+    }
+  }
+
+  return null
+}
+
+// ===== MAIN =====
+document.getElementById('fileInput').addEventListener('change', async function(e){
+  try{
+
+    const file=e.target.files[0]
+    if(!file){
+      alert("Chưa chọn file")
+      return
+    }
+
+    const zip=new PizZip(await file.arrayBuffer())
+    const xmlFile=zip.file("word/document.xml")
+
+    if(!xmlFile){
+      alert("File lỗi")
+      return
+    }
+
+    const xml=xmlFile.asText()
+
+    const text=xml
+      .replace(/<w:p[^>]*>/g,"\n")
+      .replace(/<[^>]+>/g,"")
+      .replace(/\n+/g,"\n")
+
+    const segments=getColorSegments(xml)
+
+    const raw=text.split(/Câu\s*\d+\s*[:\.]?/i).filter(x=>x.trim())
+
+    if(!raw.length){
+      alert("Không đọc được đề")
+      return
+    }
+
+    const quiz=raw.map(q=>{
+
+      const clean=q.replace(/\n/g," ")
+
+      const question=clean.split(/A[\.\)]/i)[0].trim()
+
+      const options={A:'',B:'',C:'',D:''}
+
+      const reg=/([ABCD])[.\)]\s*(.*?)(?=[ABCD][.\)]|$)/gi
+      let m
+      while((m=reg.exec(clean))){
+        options[m[1]]=m[2]
+      }
+
+      let answer=detectAnswer(options,segments,text)
+
+      // fallback nếu không có màu
+      if(!answer){
+        if(q.includes("A*")) answer="A"
+        if(q.includes("B*")) answer="B"
+        if(q.includes("C*")) answer="C"
+        if(q.includes("D*")) answer="D"
+      }
+
+      return {question,options,answer}
+    })
+
+    render(quiz)
+
+  }catch(err){
+    console.error(err)
+    alert("Lỗi: "+err.message)
+  }
+})
+
+// ===== render =====
+function render(data){
+  const wrap=document.getElementById('quiz')
+  let i=0
+
+  function show(){
+    const q=data[i]
+
+    wrap.innerHTML=`
+    <div class="q-card">
+      <div class="q-text">
+        <h3>${q.question}</h3>
+        ${['A','B','C','D'].map(l=>`
+          <div class="option" onclick="choose('${l}')">
+            ${l}. ${q.options[l]||''}
+          </div>
+        `).join('')}
+      </div>
+    </div>
+    `
+  }
+
+  window.choose=function(l){
+    const q=data[i]
+
+    if(l===q.answer){
+      showMsg("đúm òi, giỏi tóa",1)
+      i++
+      if(i<data.length) show()
+      else{
+        showMsg("bé làm giỏi quasaaaaaaaaaaaa",1)
+        rainHeart()
+      }
+    }else{
+      showMsg("Bống nghĩ kĩ lại xem",0)
+    }
+  }
+
+  show()
+}
+
+</script>
+</body>
+</html>
